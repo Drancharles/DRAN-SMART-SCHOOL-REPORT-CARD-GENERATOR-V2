@@ -247,12 +247,22 @@ CREATE TABLE IF NOT EXISTS blocked_ips (
 
 def init():
     """Create tables and the admin account (safe to run on every start)."""
-    admin_user = os.environ.get("ADMIN_USER", "Busagwa")
-    admin_pass = os.environ.get("ADMIN_PASS", "112233")
+    def env(name, default):
+        # tolerate spaces or quotation marks typed around the value in the Render dashboard
+        v = os.environ.get(name, "").strip().strip("\"'").strip()
+        return v or default
+
+    admin_user = env("ADMIN_USER", "Busagwa")
+    admin_pass = env("ADMIN_PASS", "112233")
+    reset = os.environ.get("ADMIN_RESET", "").strip().strip("\"'") == "1"
     with tx() as t:
         # advisory lock so several gunicorn workers starting together don't clash
         t.execute("SELECT pg_advisory_xact_lock(190190)")
         t.execute(SCHEMA)
+        if reset:
+            # Set ADMIN_RESET=1 in Render, restart, log in, then delete ADMIN_RESET again.
+            t.execute("DELETE FROM admins")
+            print("[db] ADMIN_RESET=1: old admin accounts removed", flush=True)
         if not t.one("SELECT id FROM admins WHERE lower(username)=lower(%s)", (admin_user,)):
             t.execute("INSERT INTO admins (username, pass_hash) VALUES (%s,%s)", (admin_user, auth.hash_password(admin_pass)))
             print(f"[db] Admin account created: {admin_user}", flush=True)
